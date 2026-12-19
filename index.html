@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<title>Mood Music</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f0f14">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<style>
+:root{--bg:#0f0f14;--card:#1a1a23;--fg:#f2f2f7;--mut:#9a9aab;--acc:#7c5cff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;padding-bottom:130px}
+header{padding:18px 16px 4px}h1{margin:0;font-size:22px}.sub{color:var(--mut);font-size:13px}
+.row{display:flex;gap:8px;padding:8px 16px}
+input,select{flex:1;min-width:0;padding:12px;border-radius:12px;border:1px solid #8884;background:var(--card);color:var(--fg);font-size:16px}
+button{font:inherit;color:var(--fg);background:var(--card);border:1px solid #8884;border-radius:12px;padding:10px 14px}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+#mic.on{background:#e33}
+.tabs{display:flex;gap:8px;padding:6px 16px;overflow-x:auto}.tab{white-space:nowrap;border-radius:999px}.tab.act{background:var(--fg);color:var(--bg)}
+.box{margin:8px 16px;padding:12px;background:var(--card);border-radius:14px}
+.note{font-size:12px;color:var(--mut);margin-top:6px}
+.song{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:12px;padding:10px 12px;margin:0 16px 8px}
+.song.now{outline:2px solid var(--acc)}.meta{flex:1;min-width:0}.meta b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.meta span{font-size:12px;color:var(--mut)}
+.player{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid #8883;padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+.t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px}
+.ctl{display:flex;align-items:center;gap:10px}.ctl input{padding:0}
+.empty{color:var(--mut);text-align:center;padding:24px}
+</style>
+</head>
+<body>
+<header><h1>🎧 Mood Music</h1><div class="sub">Gaan-er naam likho → download → offline bajao</div></header>
+
+<div class="box" id="setup" hidden>
+  <b>Prothombar setup</b>
+  <div class="note">devportal.jamendo.com theke free Client ID niye ekhane boshao.</div>
+  <div class="row" style="padding:8px 0 0"><input id="cid" placeholder="Jamendo Client ID"><button class="pri" id="savecid">Save</button></div>
+</div>
+
+<div class="row">
+  <select id="mood" style="flex:none;width:130px"><option value="sad">😢 Sad</option><option value="party">🎉 Party</option><option value="romantic">❤️ Romantic</option></select>
+  <input id="q" placeholder="Gaan-er naam…" autocomplete="off">
+  <button id="mic" hidden>🎤</button>
+</div>
+<div class="row" style="padding-top:0"><button class="pri" id="go" style="flex:1">🔍 Khujo ar download-er jonno dekho</button></div>
+<div class="row" style="padding-top:0"><label class="pri" style="flex:1;text-align:center;padding:10px 14px;border-radius:12px;background:var(--card);border:1px solid #8884"><input id="file" type="file" accept="audio/*" multiple hidden>📁 Phone theke nijer gaan add koro</label></div>
+<div id="results"></div>
+<div class="note" id="status" style="padding:0 16px 8px"></div>
+
+<div class="tabs" id="tabs"></div>
+<input id="filter" placeholder="Nijer library-te khujo…" style="margin:0 16px 8px;width:calc(100% - 32px);flex:none">
+<div id="list"></div>
+
+<div class="player">
+  <div class="t" id="now">Kono gaan bajche na</div>
+  <div class="ctl"><button id="prev">⏮</button><button id="play" class="pri">▶</button><button id="next">⏭</button><input id="seek" type="range" min="0" max="1000" value="0" style="flex:1"></div>
+</div>
+<audio id="au"></audio>
+
+<script>
+const $=i=>document.getElementById(i),au=$('au');
+const L={all:'🎵 Sob',sad:'😢 Sad',party:'🎉 Party',romantic:'❤️ Romantic'};
+let songs=[],tab='all',cur=-1,view=[],dbp,url=null;
+const cid=()=>{try{return localStorage.getItem('jid')||''}catch(e){return''}};
+function open(){return dbp||(dbp=new Promise((res,rej)=>{const r=indexedDB.open('moodmusic',1);r.onupgradeneeded=()=>r.result.createObjectStore('s',{keyPath:'id',autoIncrement:true});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))}
+async function tx(m,fn){const d=await open();return new Promise((res,rej)=>{const t=d.transaction('s',m),o=fn(t.objectStore('s'));t.oncomplete=()=>res(o&&o.result);t.onerror=()=>rej(t.error)})}
+async function load(){try{songs=await tx('readonly',s=>s.getAll())||[]}catch(e){songs=[]}render()}
+function render(){
+  $('tabs').innerHTML='';
+  for(const k in L){const b=document.createElement('button');b.className='tab'+(k===tab?' act':'');b.textContent=L[k];b.onclick=()=>{tab=k;render()};$('tabs').append(b)}
+  const q=$('filter').value.trim().toLowerCase();
+  view=songs.filter(s=>(tab==='all'||s.mood===tab)&&(!q||s.name.toLowerCase().includes(q)));
+  const el=$('list');el.innerHTML='';
+  if(!view.length){el.innerHTML='<div class="empty">Kono gaan nei.</div>';return}
+  for(const s of view){const d=document.createElement('div');d.className='song'+(s.id===cur?' now':'');
+    d.innerHTML='<div class="meta"><b></b><span></span></div><button class="mv">🔁</button><button class="del">✕</button>';
+    d.querySelector('b').textContent=s.name;d.querySelector('span').textContent=L[s.mood]+' · 🔁 diye mood bodlao';
+    d.querySelector('.mv').onclick=async()=>{const o=['sad','party','romantic'];s.mood=o[(o.indexOf(s.mood)+1)%3];await tx('readwrite',st=>st.put(s));render()};
+    d.querySelector('.meta').onclick=()=>play(s);
+    d.querySelector('.del').onclick=async()=>{await tx('readwrite',st=>st.delete(s.id));if(cur===s.id){au.pause();cur=-1}load()};
+    el.append(d)}
+}
+function play(s){cur=s.id;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(s.blob);au.src=url;au.play().catch(()=>{});$('now').textContent=s.name;render()}
+function step(n){if(!view.length)return;let i=view.findIndex(s=>s.id===cur);i=(i+n+view.length)%view.length;play(view[i])}
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
+$('play').onclick=()=>{if(!au.src){if(view[0])play(view[0]);return}au.paused?au.play().catch(()=>{}):au.pause()};
+au.onplay=()=>$('play').textContent='⏸';au.onpause=()=>$('play').textContent='▶';au.onended=()=>step(1);
+au.ontimeupdate=()=>{if(au.duration)$('seek').value=au.currentTime/au.duration*1000};
+$('seek').oninput=e=>{if(au.duration)au.currentTime=e.target.value/1000*au.duration};
+$('filter').oninput=render;
+
+// setup
+function chk(){$('setup').hidden=!!cid()}
+$('savecid').onclick=()=>{const v=$('cid').value.trim();if(v){try{localStorage.setItem('jid',v)}catch(e){}chk()}};
+chk();
+
+// search + download
+$('go').onclick=async()=>{
+  const q=$('q').value.trim();if(!q)return;
+  if(!cid()){$('setup').hidden=false;$('status').textContent='Age Client ID boshao.';return}
+  $('status').textContent='Khujchi…';$('results').innerHTML='';
+  try{
+    const r=await fetch('https://api.jamendo.com/v3.0/tracks/?client_id='+encodeURIComponent(cid())+'&format=json&limit=8&search='+encodeURIComponent(q));
+    const j=await r.json();
+    if(!j.results||!j.results.length){$('status').textContent='Free library-te "'+q+'" paoa jayni.';return}
+    $('status').textContent='Je gaan-ta chao tar ⬇ chapo:';
+    for(const t of j.results){const d=document.createElement('div');d.className='song';
+      d.innerHTML='<div class="meta"><b></b><span></span></div><button class="pri">⬇</button>';
+      d.querySelector('b').textContent=t.name;d.querySelector('span').textContent=t.artist_name;
+      d.querySelector('button').onclick=e=>save(t,e.target);
+      $('results').append(d)}
+  }catch(e){$('status').textContent='Internet ba Client ID-te somoshya. Abar chesta koro.'}
+};
+async function save(t,btn){
+  btn.disabled=true;btn.textContent='…';
+  try{
+    const r=await fetch(t.audio);if(!r.ok)throw 0;
+    const blob=await r.blob();
+    await tx('readwrite',s=>s.add({name:t.name+' - '+t.artist_name,mood:$('mood').value,blob,t:Date.now()}));
+    btn.textContent='✓';$('status').textContent='Save holo ✓ '+L[$('mood').value]+' section-e';tab=$('mood').value;load();
+    try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+  }catch(e){btn.disabled=false;btn.textContent='⬇';$('status').textContent='Download hoyni. Abar chesta koro.'}
+}
+
+// own files
+$('file').onchange=async e=>{let n=0;const m=$('mood').value;
+  for(const f of e.target.files){try{await tx('readwrite',st=>st.add({name:f.name.replace(/\.[^.]+$/,''),mood:m,blob:f,t:Date.now()}));n++}catch(x){}}
+  e.target.value='';$('status').textContent=n+' ta gaan '+L[m]+' section-e save holo ✓';tab=m;load()};
+
+// voice
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(SR){const m=$('mic');m.hidden=false;m.onclick=()=>{const r=new SR();r.lang='en-IN';m.classList.add('on');
+  r.onresult=e=>{$('q').value=e.results[0][0].transcript};r.onend=()=>m.classList.remove('on');r.onerror=()=>m.classList.remove('on');r.start()}}
+
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+load();
+</script>
+</body>
+</html>
